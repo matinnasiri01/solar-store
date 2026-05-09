@@ -1,0 +1,194 @@
+product
+ثبت و مدیریت اطلاعات باتری (مدل، ظرفیت، ولتاژ، قیمت)
+کش کردن محصولات پرفروش در Redis
+برگرداندن لیست محصولات با فیلتر (مثل ظرفیت بالای ۱۰۰ آمپر)
+ارتباط با سرویس دیگه: فقط توسط Order Service صدا زده میشه تا اطلاعات محصول رو بگیره
+دیتابیس خودش: PostgreSQL (جدول products)
+
+Inventory
+نگهداری موجودی لحظه‌ای باتری‌ها
+عملیات اتمیک با Redis Lock: موقع خرید، موجودی رو قفل میکنه
+رزرو موقت موجودی (وقتی کاربر به صفحه پرداخت میره)
+تأیید یا لغو رزرو بعد از پرداخت
+بروزرسانی موجودی بعد از تأیید سفارش
+دیتابیس خودش: PostgreSQL (جدول inventory)
+نکته مهم: Order Service فقط با Inventory Service حرف میزنه، مستقیم به دیتابیس دسترسی نداره.
+
+Order
+دریافت درخواست ثبت سفارش از API Gateway
+صدا زدن InventoryService از طریق gRPC برای چک و رزرو موجودی
+صدا زدن ProductService از طریق gRPC برای گرفتن قیمت لحظه‌ای محصولات
+ذخیره سفارش در دیتابیس خودش
+فرستادن ایونت به RabbitMQ بعد از ثبت موفق سفارش
+مدیریت وضعیت سفارش (pending, paid, shipped, cancelled)
+دیتابیس خودش: PostgreSQL (جدول orders, order_items)
+
+ارتباط با سرویس‌های دیگه:
+→ Inventory Service (gRPC)
+→ Product Service (gRPC)
+→ RabbitMQ (برای notification)
+
+
+
+solar-store/
+├── cmd/
+│   ├── api/
+│   │   └── main.go                 # Entry point API Gateway
+│   ├── product-service/
+│   │   └── main.go                 # Product service
+│   ├── inventory-service/
+│   │   └── main.go                 # Inventory service  
+│   ├── order-service/
+│   │   └── main.go                 # Order service
+│   └── notification-service/
+│       └── main.go                 # Notification service
+│
+├── internal/
+│   ├── product/                    # Product Service
+│   │   ├── entity/
+│   │   │   └── battery.go          # Battery entity (model)
+│   │   ├── usecase/
+│   │   │   ├── product_usecase.go
+│   │   │   └── product_usecase_test.go
+│   │   ├── repository/
+│   │   │   ├── postgres_repo.go
+│   │   │   └── redis_cache.go
+│   │   └── delivery/
+│   │       ├── http/
+│   │       │   └── product_handler.go
+│   │       └── grpc/
+│   │           └── product_grpc.go  # برای ارتباط بین سرویس‌ها
+│   │
+│   ├── inventory/                  # Inventory Service
+│   │   ├── entity/
+│   │   │   └── stock.go
+│   │   ├── usecase/
+│   │   │   ├── inventory_usecase.go
+│   │   │   └── distributed_lock.go  # Redis Lock logic
+│   │   ├── repository/
+│   │   │   ├── postgres_repo.go
+│   │   │   └── redis_repo.go        # Stock cache & lock
+│   │   └── delivery/
+│   │       ├── http/
+│   │       │   └── inventory_handler.go
+│   │       └── events/
+│   │           └── rabbitmq_publisher.go
+│   │
+│   ├── order/                      # Order Service
+│   │   ├── entity/
+│   │   │   └── order.go
+│   │   ├── usecase/
+│   │   │   └── order_usecase.go
+│   │   ├── repository/
+│   │   │   └── postgres_repo.go
+│   │   └── delivery/
+│   │       ├── http/
+│   │       │   └── order_handler.go
+│   │       └── events/
+│   │           └── rabbitmq_publisher.go
+│   │
+│   ├── notification/               # Notification Service
+│   │   ├── usecase/
+│   │   │   └── notify_usecase.go
+│   │   └── delivery/
+│   │       └── events/
+│   │           └── rabbitmq_consumer.go
+│   │
+│   └── shared/                     # Shared code بین سرویس‌ها
+│       ├── infrastructure/
+│       │   ├── database/
+│       │   │   ├── postgres.go
+│       │   │   └── redis.go
+│       │   ├── queue/
+│       │   │   └── rabbitmq.go
+│       │   └── logger/
+│       │       └── zap_logger.go
+│       ├── middleware/
+│       │   ├── auth.go             # JWT validation
+│       │   ├── rate_limit.go       # Redis rate limiting
+│       │   └── logging.go
+│       ├── dto/
+│       │   ├── request.go
+│       │   └── response.go
+│       └── events/
+│           └── event_types.go      # Event structs for RabbitMQ
+│
+├── pkg/                            # قابل استفاده در پروژه‌های دیگه
+│   ├── redis_lock/
+│   │   └── distributed_lock.go     # Generic Redis lock
+│   ├── validator/
+│   │   └── custom_validator.go
+│   └── utils/
+│       └── response.go
+│
+├── migrations/                     # Database migrations
+│   ├── 001_create_products_table.sql
+│   ├── 002_create_inventory_table.sql
+│   ├── 003_create_orders_table.sql
+│   └── 004_create_order_items_table.sql
+│
+├── docker-compose.yml              # Redis, RabbitMQ, Postgres, Services
+├── Dockerfile
+├── .env.example
+├── go.mod
+├── go.sum
+└── Makefile                        # دستورات سریع build, run, migrate
+
+
+User → API Gateway (HTTP/REST) → Order Service (gRPC Client)
+                                    ↓
+                            Product Service (gRPC)
+                                    ↓
+                            Inventory Service (gRPC)
+                                    ↓
+                            Save to PostgreSQL
+                                    ↓
+                            RabbitMQ (Event)
+                                    ↓
+                            Notification Service (Consumer)
+
+
+فاز ۱ (روز ۱-۲): ساختار پایه
+تعریف go.mod و نصب پکیج‌ها (gin, gorm/sqlx, redis, rabbitmq)
+
+کانفیگ دایرکتوری‌ها طبق ساختار بالا
+
+داکر-کامپوز با Postgres, Redis, RabbitMQ
+
+فاز ۲ (روز ۳-۴): Product Service + Redis Cache
+اتصال به دیتابیس
+
+CRUD محصولات
+
+کش کردن محصولات پرفروش در Redis
+
+فاز ۳ (روز ۵-۶): Inventory Service + Redis Lock
+پیاده‌سازی موجودی انبار
+
+قفل توزیع شده برای کاهش موجودی
+
+تست همزمانی با چند درخواست
+
+فاز ۴ (روز ۷-۸): Order Service + RabbitMQ
+ثبت سفارش و چک کردن موجودی از Inventory Service
+
+انتشار ایونت order.created در RabbitMQ
+
+فاز ۵ (روز ۹): Notification Service
+مصرف ایونتها از RabbitMQ
+
+چاپ لاگ (و در آینده ایمیل واقعی)
+
+فاز ۶ (روز ۱۰-۱۱): API Gateway & Middleware
+روتینگ به سرویس‌ها
+
+JWT احراز هویت
+
+Rate Limiting با Redis
+
+فاز ۷ (روز ۱۲): تست و مستندسازی
+نوشتن تست واحد برای usecase‌ها
+
+مستندسازی API با Swagger
+
+نوشتن README پروژه
